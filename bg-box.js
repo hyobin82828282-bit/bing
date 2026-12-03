@@ -1,8 +1,8 @@
 // 빙그레 출고박스 집계 — 원본 매크로(빙그레_출고박스_저온) 로직 재현
 export const BOXES = [1, 2, 3, 4, 5, 6, 7].map(n => '아이스박스 ' + n + '호');
 export const CHANNELS = [
-  { key: 'direct', label: '직영몰 도착보장', title: '직영몰 스마트스토어 + 직영몰 스마트스토어(도착보장) + 배송사 도착보장 - 저온 · 아이스박스', sheet: '직영몰_도착보장_저온', test: o => o.chg === '직영몰(도착보장)' },
-  { key: 'normal', label: '일반', title: '일반 - 저온 · 아이스박스', sheet: '일반_저온', test: o => o.chg === '일반' },
+  { key: 'direct', label: '직영몰 도착보장', split: true, base: '직영몰 스마트스토어 + 직영몰 스마트스토어(도착보장) + 배송사 도착보장', title: '직영몰 스마트스토어 + 직영몰 스마트스토어(도착보장) + 배송사 도착보장 - 저온 · 아이스박스', sheet: '직영몰_도착보장_저온', test: o => o.chg === '직영몰(도착보장)' },
+  { key: 'normal', label: '일반', split: true, base: '일반', title: '일반 - 저온 · 아이스박스', sheet: '일반_저온', test: o => o.chg === '일반' },
   { key: 'health', label: '건기식 도착보장', title: '건기식 스마트스토어(도착보장) - 저온 · 아이스박스', sheet: '건기식_도착보장', test: o => o.chg === '건기식(도착보장)' }
 ];
 const str = v => (v == null ? '' : String(v)).trim();
@@ -37,6 +37,8 @@ function normBox(v) {
 }
 const vol = v => { const p = raw(v).toUpperCase().split('X'); if (p.length !== 3) return 0; const n = p.map(x => x.trim()); return n.every(x => x !== '' && isFinite(+x)) ? n.reduce((a, x) => a * +x, 1) : 0; };
 const zoneOf = (a, p) => /냉동|냉장/.test(a) ? '저온' : a.includes('상온') ? '상온' : /냉동|냉장/.test(p) ? '저온' : p.includes('상온') ? '상온' : '미분류';
+// 냉동 / 냉장 : 출고할당명 먼저, 없으면 상품명
+const tempOf = (a, p) => a.includes('냉동') ? '냉동' : a.includes('냉장') ? '냉장' : a.includes('상온') ? '' : p.includes('냉동') ? '냉동' : p.includes('냉장') ? '냉장' : '';
 const chGroup = (ch, arrive) => { const t = ch.replace(/ /g, ''); if (t.includes('도착보장') && t.includes('건기식')) return '건기식(도착보장)'; if (t.includes('직영몰스마트스토어') || arrive) return '직영몰(도착보장)'; return '일반'; };
 // 가장 많이 나온 박스 (같으면 이름순)
 const modeOf = arr => { const m = {}; arr.forEach(b => { m[b] = (m[b] || 0) + 1; }); let box = '', n = 0; for (const k in m) if (m[k] > n || (m[k] === n && k < box)) { box = k; n = m[k]; } return { box, n, of: arr.length }; };
@@ -61,11 +63,12 @@ export function compute(rows, past = {}) {
     const allocRaw = raw(g(r, '출고할당명')), zone = zoneOf(allocRaw, pname), ch = str(g(r, '판매 채널명'));
     const qty = numOf(g(r, qtyCol)), key = day + '\x1e' + zone + '\x1e' + ch + '\x1e' + inv;
     let o = map.get(key);
-    if (!o) { o = { inv, day, temp: zone, ch, nsku: 0, qty: 0, vol: 0, attach: false, arrive: false, scan: '', codes: [], labels: [], allocs: [] }; map.set(key, o); all.push(o); }
+    if (!o) { o = { inv, day, temp: zone, ch, nsku: 0, qty: 0, vol: 0, attach: false, arrive: false, cold: '', scan: '', codes: [], labels: [], allocs: [] }; map.set(key, o); all.push(o); }
     if (pname.length) o.nsku++;
     o.qty += qty;
     if ('출고박스 규격' in col) o.vol += vol(g(r, '출고박스 규격')) * qty;
     if (zone === '상온' && pname.replace(/ /g, '').includes('박스출고')) o.attach = true;
+    const tp = tempOf(allocRaw, pname); if (tp === '냉동') o.cold = '냉동'; else if (tp === '냉장' && o.cold !== '냉동') o.cold = '냉장';
     if ('배송사 명' in col && raw(g(r, '배송사 명')).includes('도착')) o.arrive = true;
     const sb = normBox(g(r, '스캔박스')); if (!o.scan && sb) o.scan = sb;
     o.codes.push(str(g(r, '상품코드')) + ':' + qty);
@@ -124,8 +127,14 @@ export function stats(res) {
 
 export function channelTable(res, key) {
   const ch = CHANNELS.find(c => c.key === key) || CHANNELS[0];
-  const days = [...new Set(res.invoices.map(o => o.day).filter(Boolean))].sort();
+  const days = monthDays(res);
   const pick = res.invoices.filter(o => o.temp === '저온' && ch.test(o));
+  const blocks = ch.split
+    ? ['냉동', '냉장'].map(t => dayBlock(ch.base + ' - ' + t + ' · 아이스박스', days, pick.filter(o => o.cold === t)))
+    : [dayBlock(ch.title, days, pick)];
+  return { ch, blocks };
+}
+function dayBlock(title, days, pick) {
   const rows = days.map(d => {
     const list = pick.filter(o => o.day === d);
     const cells = BOXES.map(b => list.filter(o => o.box === b).length);
@@ -135,7 +144,7 @@ export function channelTable(res, key) {
   });
   const tot = BOXES.map((_, i) => rows.reduce((s, r) => s + r.cells[i], 0));
   tot.push(rows.reduce((s, r) => s + r.cells[7], 0), rows.reduce((s, r) => s + r.cells[8], 0));
-  return { ch, rows, tot };
+  return { title, rows, tot };
 }
 
 export function comboTable(res) {
@@ -191,7 +200,7 @@ export function addSheets(wb, res) {
   const L = inv.length + 1, rg = c => '통합!$' + c + '$2:$' + c + '$' + L;
   // 통합
   const ws = wb.addWorksheet('통합', { views: [{ state: 'frozen', ySplit: 1 }], properties: { tabColor: { argb: 'FF4BACC6' } } });
-  ['등록일시', '온도구분', '판매채널명', '송장번호', '상품명 개수', '수량 합계', '박스', '박스판정', '박스수', '동종합포', '이종합포', '송장부착', '채널구분', '구성(상품명 x수량)', '출고할당명', '단포'].forEach((h, j) => put(ws, 1, j + 1, h, ST.hd));
+  ['등록일시', '온도구분', '판매채널명', '송장번호', '상품명 개수', '수량 합계', '박스', '박스판정', '박스수', '동종합포', '이종합포', '송장부착', '채널구분', '구성(상품명 x수량)', '출고할당명', '단포', '냉동냉장'].forEach((h, j) => put(ws, 1, j + 1, h, ST.hd));
   inv.forEach((o, k) => {
     const r = k + 2, tag = o.box === '송장부착', fill = o.src === 'hist' || o.src === 'pred' ? YEL : o.src === 'attach' ? GRN : null;
     const vals = [o.day ? serial(o.day) : '', o.temp, o.ch, o.inv, o.nsku, o.qty, o.box, o.how,
@@ -200,18 +209,18 @@ export function addSheets(wb, res) {
       { formula: 'IF($G' + r + '="송장부착",0,IF($E' + r + '>=2,1,0))', result: o.mixed },
       { formula: 'IF($G' + r + '="송장부착",1,0)', result: tag ? 1 : 0 },
       o.chg, o.combo, o.alloc,
-      { formula: 'IF($G' + r + '="송장부착",0,IF(AND($E' + r + '=1,$F' + r + '=1),1,0))', result: o.single }];
+      { formula: 'IF($G' + r + '="송장부착",0,IF(AND($E' + r + '=1,$F' + r + '=1),1,0))', result: o.single }, o.cold || ''];
     vals.forEach((v, j) => { const c = put(ws, r, j + 1, v, j === 0 ? ST.date : ST.txt); if (fill) c.fill = fill; if (j === 3 || j >= 13 && j <= 14) c.quotePrefix = true; });
   });
   const T = L + 1, sum = (c, k) => ({ formula: 'SUM(' + c + '$2:' + c + L + ')', result: inv.reduce((s, o) => s + k(o), 0) });
-  for (let j = 1; j <= 16; j++) put(ws, T, j, null, ST.tot);
+  for (let j = 1; j <= 17; j++) put(ws, T, j, null, ST.tot);
   ws.getCell(T, 1).value = '총합계';
   ws.getCell(T, 5).value = sum('E', o => o.nsku); ws.getCell(T, 6).value = sum('F', o => o.qty);
   ws.getCell(T, 9).value = sum('I', o => o.boxN); ws.getCell(T, 10).value = sum('J', o => o.same);
   ws.getCell(T, 11).value = sum('K', o => o.mixed); ws.getCell(T, 12).value = sum('L', o => (o.box === '송장부착' ? 1 : 0));
   ws.getCell(T, 16).value = sum('P', o => o.single);
-  ws.autoFilter = 'A1:P' + L;
-  [11.25, 11.25, 29.625, 16.125, 13.875, 11.875, 14.875, 32.625, 9.375, 11.25, 11.25, 11.25, 16.5, 70.625, 30.625, 7.5].forEach((w, j) => { ws.getColumn(j + 1).width = w; });
+  ws.autoFilter = 'A1:Q' + L;
+  [11.25, 11.25, 29.625, 16.125, 13.875, 11.875, 14.875, 32.625, 9.375, 11.25, 11.25, 11.25, 16.5, 70.625, 30.625, 7.5, 9.375].forEach((w, j) => { ws.getColumn(j + 1).width = w; });
   // 채널별 시트
   const days = monthDays(res), HB = ['날짜', ...BOXES.map(b => b.replace(' ', '')), '기타', '합계'];
   const block = (s, top, title, crit, test) => {
@@ -234,13 +243,18 @@ export function addSheets(wb, res) {
       let v = 0; for (let r = first; r <= lastD; r++) v += Number(s.getCell(r, j).value.result) || 0;
       put(s, tr, j, { formula: 'SUM(' + col + '$' + first + ':' + col + lastD + ')', result: v }, ST.btn);
     }
-    return tr;
+    return tr + 2;
   };
   const sheetOf = (name, frozen) => { const s = wb.addWorksheet(name, frozen ? { views: [{ state: 'frozen', xSplit: 1, ySplit: 2 }] } : {}); for (let j = 1; j <= 10; j++) s.getColumn(j).width = 11.625; return s; };
   const crit = (c, v) => rg(c) + ',"' + q(v) + '"';
-  block(sheetOf('직영몰_도착보장_저온', true), 1, '직영몰 스마트스토어 + 직영몰 스마트스토어(도착보장) + 배송사 도착보장 - 저온 · 아이스박스', crit('M', '직영몰(도착보장)'), o => o.chg === '직영몰(도착보장)');
-  block(sheetOf('일반_저온', true), 1, '일반 - 저온 · 아이스박스', crit('M', '일반'), o => o.chg === '일반');
-  block(sheetOf('건기식_도착보장', true), 1, '건기식 스마트스토어(도착보장) - 저온 · 아이스박스', crit('M', '건기식(도착보장)'), o => o.chg === '건기식(도착보장)');
+  const GRP = { direct: '직영몰(도착보장)', normal: '일반', health: '건기식(도착보장)' };
+  CHANNELS.forEach(c => {
+    const sh = sheetOf(c.sheet, true), g = crit('M', GRP[c.key]);
+    if (c.split) {
+      const top = block(sh, 1, c.base + ' - 냉동 · 아이스박스', g + ',' + crit('Q', '냉동'), o => c.test(o) && o.cold === '냉동');
+      block(sh, top, c.base + ' - 냉장 · 아이스박스', g + ',' + crit('Q', '냉장'), o => c.test(o) && o.cold === '냉장');
+    } else block(sh, 1, c.title, g, c.test);
+  });
   // 구성별_박스
   const cs = wb.addWorksheet('구성별_박스', { views: [{ state: 'frozen', xSplit: 1, ySplit: 1 }] });
   ['구성(상품명 x수량)', ...BOXES.map(b => b.replace(' ', '')), '기타', '합계', '주로 쓴 박스'].forEach((h, j) => put(cs, 1, j + 1, h, ST.ch));
@@ -266,8 +280,8 @@ export async function buildExcel(res) {
 }
 
 // 저장·공유용 압축 (문자열 표 + 탭 구분 줄)
-const PF = ['inv', 'day', 'temp', 'ch', 'chg', 'box', 'how', 'nsku', 'qty', 'combo', 'alloc', 'boxN', 'same', 'mixed', 'single', 'add', 'src'];
-const TBL = { ch: 1, chg: 1, box: 1, how: 1, combo: 1, alloc: 1, temp: 1, src: 1 };
+const PF = ['inv', 'day', 'temp', 'ch', 'chg', 'box', 'how', 'nsku', 'qty', 'combo', 'alloc', 'boxN', 'same', 'mixed', 'single', 'add', 'src', 'cold'];
+const TBL = { ch: 1, chg: 1, box: 1, how: 1, combo: 1, alloc: 1, temp: 1, src: 1, cold: 1 };
 export function pack(res) {
   const tab = [], idx = new Map(), id = v => { v = v == null ? '' : String(v); let i = idx.get(v); if (i == null) { i = tab.length; tab.push(v); idx.set(v, i); } return i; };
   const lines = res.invoices.map(o => PF.map(f => (TBL[f] ? id(o[f]) : f === 'add' ? (o.add ? 1 : 0) : o[f] == null ? '' : o[f])).join('\t'));
@@ -278,7 +292,8 @@ export function unpack(p) {
   const T = p.strs || [];
   const invoices = p.rows.split('\n').map(l => {
     const a = l.split('\t'), o = {};
-    PF.forEach((f, i) => { const v = a[i]; o[f] = TBL[f] ? T[+v] : f === 'inv' || f === 'day' ? v : f === 'add' ? v === '1' : +v || 0; });
+    PF.forEach((f, i) => { const v = a[i]; o[f] = TBL[f] ? (v == null || v === '' ? undefined : T[+v]) : f === 'inv' || f === 'day' ? v : f === 'add' ? v === '1' : +v || 0; });
+    if (o.cold == null) o.cold = tempOf(o.alloc || '', o.combo || '');
     return o;
   });
   return { invoices };

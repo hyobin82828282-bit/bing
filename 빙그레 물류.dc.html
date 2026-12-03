@@ -596,15 +596,17 @@
                     </sc-for>
                   </div>
                 </div>
+                <div style="display:flex;flex-direction:column;gap:14px">
+                <sc-for list="{{ boxBlocks }}" as="bk" hint-placeholder-count="2">
                 <div style="background:#fff;border:1px solid #F3E3D6;border-radius:14px;overflow-x:auto">
-                  <div style="padding:10px 12px;font-size:12px;color:#6B7280;border-bottom:1px solid #F3E3D6">{{ boxChTitle }}</div>
+                  <div style="padding:10px 12px;font-size:12px;color:#6B7280;border-bottom:1px solid #F3E3D6">{{ bk.title }}</div>
                   <table style="width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums">
                     <thead><tr>
                       <th style="padding:9px 10px;background:#FFF7FA;color:#6B7280;font-size:11.5px;font-weight:600;text-align:left;border-bottom:1px solid #F3E3D6;white-space:nowrap">날짜</th>
                       <sc-for list="{{ boxHead }}" as="h" hint-placeholder-count="9"><th style="padding:9px 8px;background:#FFF7FA;color:#6B7280;font-size:11.5px;font-weight:600;text-align:right;border-bottom:1px solid #F3E3D6;white-space:nowrap">{{ h }}</th></sc-for>
                     </tr></thead>
                     <tbody>
-                      <sc-for list="{{ boxDayRows }}" as="r" hint-placeholder-count="5">
+                      <sc-for list="{{ bk.rows }}" as="r" hint-placeholder-count="5">
                         <tr>
                           <td style="padding:8px 10px;border-bottom:1px solid #F7EDE4;white-space:nowrap">{{ r.label }}</td>
                           <sc-for list="{{ r.cells }}" as="c" hint-placeholder-count="9"><td style="padding:8px 8px;border-bottom:1px solid #F7EDE4;text-align:right;white-space:nowrap">{{ c }}</td></sc-for>
@@ -612,10 +614,12 @@
                       </sc-for>
                       <tr>
                         <td style="padding:10px 10px;border-top:2px solid #1F2937;font-weight:800;white-space:nowrap">합계</td>
-                        <sc-for list="{{ boxDayTot }}" as="c" hint-placeholder-count="9"><td style="padding:10px 8px;border-top:2px solid #1F2937;text-align:right;font-weight:800;white-space:nowrap">{{ c }}</td></sc-for>
+                        <sc-for list="{{ bk.tot }}" as="c" hint-placeholder-count="9"><td style="padding:10px 8px;border-top:2px solid #1F2937;text-align:right;font-weight:800;white-space:nowrap">{{ c }}</td></sc-for>
                       </tr>
                     </tbody>
                   </table>
+                </div>
+                </sc-for>
                 </div>
               </section>
               <section>
@@ -1277,7 +1281,7 @@ class Component extends DCLogic {
 
   componentDidMount() {
     import("./bg-close.js?v=5").then(m => { this._cm = m; this.forceUpdate(); });
-    import("./bg-box.js?v=9").then(m => { this._bm = m; this.forceUpdate(); });
+    import("./bg-box.js?v=10").then(m => { this._bm = m; this.forceUpdate(); });
     import("./bg-sync.js?v=4").then(() => {
       const S = window.BgSync;
       S.onStatus(st => this.setState({ syncSt: st }));
@@ -1519,10 +1523,8 @@ class Component extends DCLogic {
     const boxVals = {
       hasBox: !!br, noBox: !br, boxTotal: br ? fmt(br.invoices.length) : "",
       boxChTabs: BM ? BM.CHANNELS.map(c => ({ label: c.label, onClick: () => this.setState({ boxCh: c.key }), style: SEG + ((s.boxCh || "direct") === c.key ? "background:#fff;color:#A8215A;font-weight:700;box-shadow:0 1px 3px rgba(214,51,112,0.15)" : "background:transparent;color:#6B7280") })) : [],
-      boxChTitle: bt ? bt.ch.title : "",
+      boxBlocks: bt ? bt.blocks.map(b => ({ title: b.title, rows: b.rows.map(r => ({ label: r.day.slice(5).replace("-", "/"), cells: r.cells.map(n => n ? fmt(n) : "-") })), tot: b.tot.map(fmt) })) : [],
       boxHead: BM ? [...BM.BOXES.map(b => b.replace("아이스박스 ", "")), "기타", "합계"] : [],
-      boxDayRows: bt ? bt.rows.map(r => ({ label: r.day.slice(5).replace("-", "/"), cells: r.cells.map(n => n ? fmt(n) : "-") })) : [],
-      boxDayTot: bt ? bt.tot.map(fmt) : [],
       boxComboRows: br ? BM.comboTable(br).slice(0, 30).map(r => ({ combo: r.combo, total: fmt(r.cells[8]), main: r.main })) : []
     };
     return {
