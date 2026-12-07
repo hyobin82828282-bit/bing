@@ -528,7 +528,7 @@
           <div style="margin-top:5px;font-size:12.5px;color:#6B7280">출고완료 통합 관리 파일을 넣으면 출고박스(아이스박스)와 일반 작업료(단포 · 동종 합포 · 이종 합포)를 같이 집계합니다</div>
         </div>
         <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px">
-          <a href="bg-macro.xlsx" download="빙그레_출고박스_저온(원본매크로).xlsx" style="display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 14px;border:1px solid #D1D5DB;border-radius:9px;background:#fff;color:#374151;font-size:12.5px;font-weight:700;text-decoration:none" style-hover="border-color:#D63370;color:#D63370;text-decoration:none">원본매크로 ↓</a>
+          <a href="bg-macro.xlsx" download="빙그레_출고박스_저온(원본매크로).xlsx" onClick="{{ downloadMacro }}" style="display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 14px;border:1px solid #D1D5DB;border-radius:9px;background:#fff;color:#374151;font-size:12.5px;font-weight:700;text-decoration:none" style-hover="border-color:#D63370;color:#D63370;text-decoration:none">원본매크로 ↓</a>
           <div style="text-align:right;font-size:12px;color:#6B7280;line-height:1.6">데이터 기준 <b style="color:#1F2937">{{ closeAsof }}</b><br>올린 결과와 단가는 같이 쓰는 모두에게 실시간 공유</div>
         </div>
       </header>
@@ -661,7 +661,7 @@
             </sc-for>
           </div>
           <sc-if value="{{ hasCloseNotFound }}">
-            <div style="background:#FFF0F5;border:1px solid #F7C6D6;border-radius:10px;padding:10px 14px;font-size:12.5px;color:#A8215A;font-weight:600">원송장을 못 찾은 추가송장 {{ closeNotFound }}건은 동종 합포로 집계했습니다</div>
+            <div style="background:#FFF0F5;border:1px solid #F7C6D6;border-radius:10px;padding:10px 14px;font-size:12.5px;color:#A8215A;font-weight:600">이 달은 예전 기준으로 집계된 값입니다. 출고내역서를 다시 올리면 원본 매크로(마감채우기) 기준으로 출고박스 · 작업료가 다시 계산됩니다.</div>
           </sc-if>
 
           <section>
@@ -726,11 +726,12 @@
         </sc-if>
 
         <div style="font-size:11.5px;color:#8B93A1;line-height:1.7">
-          송장번호 1개 = 1건. 상품 1종 · 수량 1개는 단포, 같은 상품 2개 이상은 동종 합포, 상품 2종 이상은 이종 합포<br>
-          배송사명에 "도착"이 들어가거나 판매 채널명이 직영몰 스마트스토어 · 직영몰 스마트스토어(도착보장)이면 도착보장, 나머지는 일반<br>
-          추가송장(주문수량 0)은 합포장 번호가 같은 원송장의 분류를 따라 1건으로 집계 (합포장 번호로 못 찾으면 쇼핑몰 주문번호로 찾음)<br>
+          원본 매크로(데이터정리 + 마감채우기) 기준: 저온 송장만 · 같은 출고일 + 같은 송장번호 = 1건 · 그 달 송장만 · 출고등록일 00:00~00:59는 무조건 전날 (다음 달 1일 00시대 → 말일로 포함)<br>
+          배송사 명에 "도착보장"이 있으면 도착보장(판매 채널이 건기식이면 건기식 도착보장), 없으면 일반(건기식 · 카카오 채널은 건기식 일반) · 건기식은 작업료 제외<br>
+          작업료: 상품 종류 1개 · 수량 1개 이하 단포, 1종 · 2개 이상 동종 합포, 2종 이상 이종 합포 (수량 = 박스별 수량) · 박스가 전부 송장부착인 송장 제외<br>
+          박스 호수: 첫 번째 박스 기준 (아이스박스 3호+2호 → 3호), 7호 이상은 6호 칸에 합산<br>
           출고박스 판정 순서: 상온 + 상품명 "박스출고"는 송장부착 → 스캔박스 값 → 같은 구성(상품코드·수량)의 스캔 이력 → 부피가 비슷한 스캔 송장 7건(참고용) · 종이박스 스캔은 같은 호수 빙그레로<br>
-          출고박스 온도: 물류센터(오산3 상온 · 오산 저온) → 출고할당명 → 상품명 순 · 냉동/냉장은 상품명 먼저, 없으면 출고할당명 (냉동+냉장 합포는 냉동으로 셈) · 배송사 명에 "도착보장"이 있으면 도착보장, 없으면 전부 일반 · 일자는 출고등록일 기준, 없으면 등록일시 (00시는 전날) · 송장번호 없는 행 제외
+          출고박스 온도: 물류센터(오산3 상온 · 오산 저온) → 출고할당명 → 상품명 순 · 냉동/냉장은 상품명 먼저, 없으면 출고할당명 (냉동+냉장 합포는 냉동으로 셈) · 일자는 출고등록일 기준, 없으면 등록일시 (00시는 전날) · 송장번호 없는 행 제외
         </div>
       </div>
     </sc-if>
@@ -1281,8 +1282,8 @@ class Component extends DCLogic {
   };
 
   componentDidMount() {
-    import("./bg-close.js?v=5").then(m => { this._cm = m; this.forceUpdate(); });
-    import("./bg-box.js?v=11").then(m => { this._bm = m; this.forceUpdate(); });
+    import("./bg-close.js?v=10").then(m => { this._cm = m; this.forceUpdate(); });
+    import("./bg-box.js?v=15").then(m => { this._bm = m; this.forceUpdate(); });
     import("./bg-sync.js?v=4").then(() => {
       const S = window.BgSync;
       S.onStatus(st => this.setState({ syncSt: st }));
@@ -1526,7 +1527,7 @@ class Component extends DCLogic {
       boxChTabs: BM ? BM.CHANNELS.map(c => ({ label: c.label, onClick: () => this.setState({ boxCh: c.key }), style: SEG + ((s.boxCh || "direct") === c.key ? "background:#fff;color:#A8215A;font-weight:700;box-shadow:0 1px 3px rgba(214,51,112,0.15)" : "background:transparent;color:#6B7280") })) : [],
       boxBlocks: bt ? bt.blocks.map(b => ({ title: b.title, rows: b.rows.map(r => ({ label: r.day.slice(5).replace("-", "/"), cells: r.cells.map(n => n ? fmt(n) : "-") })), tot: b.tot.map(fmt) })) : [],
       boxHead: BM ? [...BM.BOXES.map(b => b.replace("아이스박스 ", "")), "기타", "합계"] : [],
-      boxComboRows: br ? BM.comboTable(br).slice(0, 30).map(r => ({ combo: r.combo, total: fmt(r.cells[8]), main: r.main })) : []
+      boxComboRows: br ? BM.comboTable(br).slice(0, 30).map(r => ({ combo: r.combo, total: fmt(r.cells[r.cells.length - 1]), main: r.main })) : []
     };
     return {
       ...boxVals,
@@ -1534,7 +1535,8 @@ class Component extends DCLogic {
       closeAsof: rec ? rec.at + (rec._by ? " · " + rec._by : "") : "-",
       closeStatus: s.closeBusy ? "읽는 중…" : rec ? ym + " · " + rec.file + " · 원본 " + fmt(rec.rowCount) + "줄" : "올린 파일이 없습니다.",
       closeFileLabel: s.closeBusy ? "읽는 중…" : "파일 선택",
-      onCloseFile: ev => this.onCloseFile(ev), downloadClose: () => this.downloadClose(rec), clearClose: () => this.clearClose(ym),
+      onCloseFile: ev => this.onCloseFile(ev), downloadClose: () => this.downloadClose(rec),
+      downloadMacro: ev => { if (rec) { ev.preventDefault(); this.downloadClose(rec); } }, clearClose: () => this.clearClose(ym),
       cp0: pc["단포"], cp1: pc["동종 합포"], cp2: pc["이종 합포"],
       onCp0: ev => this.setClosePrice("단포", ev.target.value), onCp1: ev => this.setClosePrice("동종 합포", ev.target.value), onCp2: ev => this.setClosePrice("이종 합포", ev.target.value),
       hasCloseMonths: keys.length > 1,
@@ -1543,9 +1545,9 @@ class Component extends DCLogic {
       hasCloseData: !!sum, closeEmpty: !sum,
       closeEmptyLabel: rec && !M ? "집계 불러오는 중…" : "🍪 아직 올린 출고내역서가 없습니다",
       closeAmt: tot ? fmt(tot.amount) : "0", closeVat: sum ? fmt(a.vat + b.vat) : "0",
-      closeTiles: tot ? [{ n: fmt(tot.total), label: "송장 건수" }, { n: fmt(a.total), label: "일반" }, { n: fmt(b.total), label: "도착보장" }, { n: fmt(tot.add), label: "추가송장 (포함)" }] : [],
-      hasCloseNotFound: !!(res && res.notFound), closeNotFound: res ? fmt(res.notFound) : "0",
-      closeHead: [...KS, "합계 건수", "추가송장", "금액 (vat 별도)"],
+      closeTiles: tot ? [{ n: fmt(tot.total), label: "송장 건수" }, { n: fmt(a.total), label: "일반" }, { n: fmt(b.total), label: "도착보장" }, { n: fmt(tot.add), label: "송장부착 (제외)" }] : [],
+      hasCloseNotFound: !!(res && res.v !== 3), closeNotFound: res ? fmt(res.notFound) : "0",
+      closeHead: [...KS, "합계 건수", "송장부착", "금액 (vat 별도)"],
       closeSumRows: sum ? [{ label: "일반", cells: cells(a) }, { label: "도착보장", cells: cells(b) }] : [],
       closeSumTot: tot ? cells(tot) : [],
       closeGTabs: ["일반", "도착보장"].map(x => ({ label: x, onClick: () => this.setState({ closeG: x }), style: SEG + (s.closeG === x ? "background:#fff;color:#A8215A;font-weight:700;box-shadow:0 1px 3px rgba(214,51,112,0.15)" : "background:transparent;color:#6B7280") })),
