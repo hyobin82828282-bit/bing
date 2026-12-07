@@ -1,8 +1,8 @@
 // 빙그레 출고박스 집계 — 원본 매크로(빙그레_출고박스_저온) 로직 재현
 export const BOXES = [1, 2, 3, 4, 5, 6, 7].map(n => '아이스박스 ' + n + '호');
 export const CHANNELS = [
-  { key: 'direct', label: '직영몰 도착보장', split: true, base: '직영몰 스마트스토어 + 직영몰 스마트스토어(도착보장) + 배송사 도착보장', title: '직영몰 스마트스토어 + 직영몰 스마트스토어(도착보장) + 배송사 도착보장 - 저온 · 아이스박스', sheet: '직영몰_도착보장_저온', test: o => o.chg === '직영몰(도착보장)' },
-  { key: 'normal', label: '일반', split: true, base: '일반', title: '일반 - 저온 · 아이스박스', sheet: '일반_저온', test: o => o.chg === '일반' },
+  { key: 'direct', label: '직영몰 도착보장', split: true, base: '도착보장 (배송사 명 기준)', title: '도착보장 (배송사 명 기준) - 저온 · 아이스박스', sheet: '직영몰_도착보장_저온', test: o => o.chg === '직영몰(도착보장)' },
+  { key: 'normal', label: '일반', split: true, base: '일반 (배송사 명에 도착보장 없음)', title: '일반 (배송사 명에 도착보장 없음) - 저온 · 아이스박스', sheet: '일반_저온', test: o => o.chg === '일반' },
   { key: 'health', label: '건기식 도착보장', title: '건기식 스마트스토어(도착보장) - 저온 · 아이스박스', sheet: '건기식_도착보장', test: o => o.chg === '건기식(도착보장)' }
 ];
 const str = v => (v == null ? '' : String(v)).trim();
@@ -32,14 +32,20 @@ function normBox(v) {
   const t = s.replace(/[ _]/g, '');
   const fam = ['아이스박스', '종이박스', '빙그레'].find(f => t.startsWith(f));
   if (!fam) return s;
-  let rest = t.slice(fam.length); if (rest.endsWith('호')) rest = rest.slice(0, -1);
-  return /^\d+$/.test(rest) ? fam + ' ' + parseInt(rest, 10) + '호' : s;
+  let rest = t.slice(fam.length);
+  const out = fam === '종이박스' ? '빙그레' : fam; // 종이박스 스캔은 같은 호수 빙그레로
+  if (rest.endsWith('호')) rest = rest.slice(0, -1);
+  return /^\d+$/.test(rest) ? out + ' ' + parseInt(rest, 10) + '호' : s;
 }
 const vol = v => { const p = raw(v).toUpperCase().split('X'); if (p.length !== 3) return 0; const n = p.map(x => x.trim()); return n.every(x => x !== '' && isFinite(+x)) ? n.reduce((a, x) => a * +x, 1) : 0; };
-const zoneOf = (a, p) => /냉동|냉장/.test(a) ? '저온' : a.includes('상온') ? '상온' : /냉동|냉장/.test(p) ? '저온' : p.includes('상온') ? '상온' : '미분류';
-// 냉동 / 냉장 : 출고할당명 먼저, 없으면 상품명
-const tempOf = (a, p) => a.includes('냉동') ? '냉동' : a.includes('냉장') ? '냉장' : a.includes('상온') ? '' : p.includes('냉동') ? '냉동' : p.includes('냉장') ? '냉장' : '';
-const chGroup = (ch, arrive) => { const t = ch.replace(/ /g, ''); if (t.includes('도착보장') && t.includes('건기식')) return '건기식(도착보장)'; if (t.includes('직영몰스마트스토어') || arrive) return '직영몰(도착보장)'; return '일반'; };
+const zoneOf = s => /냉동|냉장/.test(s) ? '저온' : s.includes('상온') ? '상온' : '미분류';
+const centerZone = s => { const t = s.replace(/ /g, ''); return t.includes('오산3') ? '상온' : t.includes('오산') ? '저온' : '미분류'; };
+// 저온이 하나라도 있으면 저온
+const mergeZone = (cur, nw) => (nw === '미분류' || !nw) ? cur : (!cur || cur === '미분류' || nw === '저온') ? nw : cur;
+// 냉동 / 냉장 : 상품명 먼저, 없으면 출고할당명 (냉동+냉장 합포 · 미구분은 냉동으로 셈)
+const tempOf = (a, p) => { const f = p.includes('냉동'), c = p.includes('냉장'); return f ? '냉동' : c ? '냉장' : a.includes('냉동') ? '냉동' : a.includes('냉장') ? '냉장' : '냉동'; };
+// 배송사 명에 "도착보장"이 있으면 도착보장 (판매채널명에 건기식이 있으면 건기식 도착보장), 나머지는 전부 일반
+const chGroup = (ch, arrive) => arrive ? (ch.replace(/ /g, '').includes('건기식') ? '건기식(도착보장)' : '직영몰(도착보장)') : '일반';
 // 가장 많이 나온 박스 (같으면 이름순)
 const modeOf = arr => { const m = {}; arr.forEach(b => { m[b] = (m[b] || 0) + 1; }); let box = '', n = 0; for (const k in m) if (m[k] > n || (m[k] === n && k < box)) { box = k; n = m[k]; } return { box, n, of: arr.length }; };
 const numOf = v => { const s = str(v).replace(/,/g, ''); return s && isFinite(+s) ? +s : 0; };
@@ -47,7 +53,7 @@ const K_NEIGHBOR = 7;
 
 export function compute(rows, past = {}) {
   const REQ = ['등록일시', '상품명', '주문수량', '송장번호', '출고할당명', '판매 채널명', '스캔박스', '상품코드'];
-  const OPT = ['박스별 수량', '출고박스 규격', '배송사 명'];
+  const OPT = ['박스별 수량', '출고박스 규격', '물류센터', '출고등록일', '배송사 명'];
   const hi = Math.max(0, rows.slice(0, 10).findIndex(r => (r || []).some(c => ns(c) === '송장번호')));
   const head = (rows[hi] || []).map(ns), col = {};
   [...REQ, ...OPT].forEach(h => { const i = head.indexOf(ns(h)); if (i >= 0) col[h] = i; });
@@ -55,44 +61,55 @@ export function compute(rows, past = {}) {
   if (need.length) throw new Error('[' + need.join('], [') + '] 열을 찾을 수 없습니다 · 원본 헤더가 그대로 있는지 확인하세요');
   const g = (r, h) => (h in col ? r[col[h]] : '');
   const qtyCol = '박스별 수량' in col ? '박스별 수량' : '주문수량';
+  const dtCol = '출고등록일' in col ? '출고등록일' : '등록일시'; // 날짜 기준 : 출고등록일 (없으면 등록일시)
   const map = new Map(), all = [];
   for (let i = hi + 1; i < rows.length; i++) {
     const r = rows[i] || [];
     if (!REQ.some(h => str(g(r, h)))) continue;
-    const day = dayOf(g(r, '등록일시')), inv = str(g(r, '송장번호')), pname = raw(g(r, '상품명'));
-    const allocRaw = raw(g(r, '출고할당명')), zone = zoneOf(allocRaw, pname), ch = str(g(r, '판매 채널명'));
-    const qty = numOf(g(r, qtyCol)), key = day + '\x1e' + zone + '\x1e' + ch + '\x1e' + inv;
+    const inv = str(g(r, '송장번호'));
+    if (!inv) continue; // 송장번호 없는 행은 출고 안 된 것으로 보고 제외
+    const day = dayOf(g(r, dtCol)), pname = raw(g(r, '상품명')), allocRaw = raw(g(r, '출고할당명')), ch = str(g(r, '판매 채널명'));
+    const qty = numOf(g(r, qtyCol)), key = day + '\x1e' + inv; // 같은 날짜 + 같은 송장번호 = 박스 1개
     let o = map.get(key);
-    if (!o) { o = { inv, day, temp: zone, ch, nsku: 0, qty: 0, vol: 0, attach: false, arrive: false, cold: '', scan: '', codes: [], labels: [], allocs: [] }; map.set(key, o); all.push(o); }
-    if (pname.length) o.nsku++;
+    if (!o) { o = { inv, day, ch, nsku: 0, qty: 0, vol: 0, zc: '', za: '', zp: '', boxOut: false, pf: false, pc: false, af: false, ac: false, arrive: false, scan: '', kinds: new Set(), codes: [], labels: [], allocs: [] }; map.set(key, o); all.push(o); }
+    else if (ch.replace(/ /g, '').includes('건기식')) o.ch = ch;
+    if (raw(g(r, '배송사 명')).replace(/ /g, '').includes('도착보장')) o.arrive = true;
+    const pcode = str(g(r, '상품코드')) || pname.trim();
+    if (pcode) o.kinds.add(pcode);
     o.qty += qty;
     if ('출고박스 규격' in col) o.vol += vol(g(r, '출고박스 규격')) * qty;
-    if (zone === '상온' && pname.replace(/ /g, '').includes('박스출고')) o.attach = true;
-    const tp = tempOf(allocRaw, pname); if (tp === '냉동') o.cold = '냉동'; else if (tp === '냉장' && o.cold !== '냉동') o.cold = '냉장';
-    if ('배송사 명' in col && raw(g(r, '배송사 명')).includes('도착')) o.arrive = true;
+    if ('물류센터' in col) o.zc = mergeZone(o.zc, centerZone(raw(g(r, '물류센터'))));
+    o.za = mergeZone(o.za, zoneOf(allocRaw)); o.zp = mergeZone(o.zp, zoneOf(pname));
+    if (pname.replace(/ /g, '').includes('박스출고')) o.boxOut = true;
+    if (pname.includes('냉동')) o.pf = true; if (pname.includes('냉장')) o.pc = true;
+    if (allocRaw.includes('냉동')) o.af = true; if (allocRaw.includes('냉장')) o.ac = true;
     const sb = normBox(g(r, '스캔박스')); if (!o.scan && sb) o.scan = sb;
     o.codes.push(str(g(r, '상품코드')) + ':' + qty);
     const al = str(allocRaw); if (al && !o.allocs.includes(al)) o.allocs.push(al);
     o.labels.push(pname.trim() + ' x' + qty);
   }
   if (!all.length) throw new Error('송장 데이터가 없습니다');
+  const okZ = z => z === '저온' || z === '상온';
   for (const o of all) {
+    // 온도구분 : 물류센터 → 출고할당명 → 상품명 → 스캔박스 종류
+    o.temp = okZ(o.zc) ? o.zc : okZ(o.za) ? o.za : okZ(o.zp) ? o.zp : o.scan.startsWith('아이스박스') ? '저온' : o.scan.startsWith('빙그레') ? '상온' : '미분류';
+    o.attach = o.temp === '상온' && o.boxOut;
+    o.sub = o.temp !== '저온' ? o.temp : o.pf && o.pc ? '저온합포' : o.pf ? '냉동' : o.pc ? '냉장' : o.af ? '냉동' : o.ac ? '냉장' : '저온';
+    o.cold = o.temp !== '저온' ? '' : o.sub === '냉장' ? '냉장' : '냉동';
+    o.nsku = o.kinds.size;
     o.comp = o.temp + '\x1d' + o.codes.sort().join('|');
     o.combo = o.labels.sort().join(' / ');
     o.alloc = o.allocs.join(', ');
     o.chg = chGroup(o.ch, o.arrive);
-    delete o.codes; delete o.labels; delete o.allocs;
+    ['kinds', 'codes', 'labels', 'allocs', 'zc', 'za', 'zp', 'boxOut', 'pf', 'pc', 'af', 'ac'].forEach(k => delete o[k]);
   }
-  const learn = all.filter(o => o.scan && !o.attach), byComp = new Map(), byDay = new Map();
-  const push = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
-  learn.forEach(o => { push(byComp, o.comp, o.scan); push(byDay, o.day + '\x1c' + o.comp, o.scan); });
+  const learn = all.filter(o => o.scan && !o.attach), byComp = new Map();
+  learn.forEach(o => { if (!byComp.has(o.comp)) byComp.set(o.comp, []); byComp.get(o.comp).push(o.scan); });
   for (const o of all) {
     if (o.attach) { o.box = '송장부착'; o.how = '송장부착(박스출고 상품)'; o.src = 'attach'; continue; }
     if (o.scan) { o.box = o.scan; o.how = '스캔'; o.src = 'scan'; continue; }
-    const sd = byDay.get(o.day + '\x1c' + o.comp);
-    if (sd) { const t = modeOf(sd); o.box = t.box; o.how = '구성이력-같은 날 스캔 ' + t.of + '건 중 ' + t.n + '건'; o.src = 'hist'; continue; }
     const sc = byComp.get(o.comp);
-    if (sc) { const t = modeOf(sc); o.box = t.box; o.how = '구성이력-다른 날 스캔 ' + t.of + '건 중 ' + t.n + '건'; o.src = 'hist'; continue; }
+    if (sc) { const t = modeOf(sc); o.box = t.box; o.how = '예측-같은 구성 ' + t.of + '건 중 ' + t.n + '건'; o.src = 'hist'; continue; }
     const lv = Math.log(1 + o.vol);
     const near = learn.filter(t => t.temp === o.temp || o.temp === '미분류')
       .map((t, i) => ({ t, i, d: Math.abs(Math.log(1 + t.vol) - lv) }))
@@ -103,10 +120,10 @@ export function compute(rows, past = {}) {
   }
   for (const o of all) {
     const tag = o.box === '송장부착';
-    o.boxN = tag ? 0 : o.inv.split(',').length;
-    o.single = !tag && o.nsku === 1 && o.qty === 1 ? 1 : 0;
-    o.same = !tag && o.nsku === 1 && o.qty !== 1 ? 1 : 0;
-    o.mixed = !tag && o.nsku >= 2 ? 1 : 0;
+    o.boxN = tag ? 0 : 1;
+    o.single = !tag && o.nsku <= 1 && o.qty <= 1 ? 1 : 0;
+    o.same = !tag && o.nsku <= 1 && o.qty > 1 ? 1 : 0;
+    o.mixed = !tag && o.nsku > 1 ? 1 : 0;
   }
   const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   all.sort((a, b) => (!a.day !== !b.day ? (a.day ? -1 : 1) : 0) || cmp(a.day, b.day) || cmp(a.temp, b.temp) || cmp(a.ch, b.ch) || cmp(a.inv, b.inv));
@@ -200,16 +217,16 @@ export function addSheets(wb, res) {
   const L = inv.length + 1, rg = c => '통합!$' + c + '$2:$' + c + '$' + L;
   // 통합
   const ws = wb.addWorksheet('통합', { views: [{ state: 'frozen', ySplit: 1 }], properties: { tabColor: { argb: 'FF4BACC6' } } });
-  ['등록일시', '온도구분', '판매채널명', '송장번호', '상품명 개수', '수량 합계', '박스', '박스판정', '박스수', '동종합포', '이종합포', '송장부착', '채널구분', '구성(상품명 x수량)', '출고할당명', '단포', '냉동냉장'].forEach((h, j) => put(ws, 1, j + 1, h, ST.hd));
+  ['등록일시', '온도구분', '판매채널명', '송장번호', '상품 종류 수', '수량 합계', '박스', '박스판정', '박스수', '동종합포', '이종합포', '송장부착', '채널구분', '구성(상품명 x수량)', '출고할당명', '단포', '냉동냉장'].forEach((h, j) => put(ws, 1, j + 1, h, ST.hd));
   inv.forEach((o, k) => {
     const r = k + 2, tag = o.box === '송장부착', fill = o.src === 'hist' || o.src === 'pred' ? YEL : o.src === 'attach' ? GRN : null;
     const vals = [o.day ? serial(o.day) : '', o.temp, o.ch, o.inv, o.nsku, o.qty, o.box, o.how,
-      { formula: 'IF($G' + r + '="송장부착",0,LEN($D' + r + ')-LEN(SUBSTITUTE($D' + r + ',",",""))+1)', result: o.boxN },
-      { formula: 'IF($G' + r + '="송장부착",0,IF(AND($E' + r + '=1,$F' + r + '<>1),1,0))', result: o.same },
-      { formula: 'IF($G' + r + '="송장부착",0,IF($E' + r + '>=2,1,0))', result: o.mixed },
+      { formula: 'IF($G' + r + '="송장부착",0,1)', result: o.boxN },
+      { formula: 'IF($G' + r + '="송장부착",0,IF(AND($E' + r + '<=1,$F' + r + '>1),1,0))', result: o.same },
+      { formula: 'IF($G' + r + '="송장부착",0,IF($E' + r + '>1,1,0))', result: o.mixed },
       { formula: 'IF($G' + r + '="송장부착",1,0)', result: tag ? 1 : 0 },
       o.chg, o.combo, o.alloc,
-      { formula: 'IF($G' + r + '="송장부착",0,IF(AND($E' + r + '=1,$F' + r + '=1),1,0))', result: o.single }, o.cold || ''];
+      { formula: 'IF($G' + r + '="송장부착",0,IF(AND($E' + r + '<=1,$F' + r + '<=1),1,0))', result: o.single }, o.cold || ''];
     vals.forEach((v, j) => { const c = put(ws, r, j + 1, v, j === 0 ? ST.date : ST.txt); if (fill) c.fill = fill; if (j === 3 || j >= 13 && j <= 14) c.quotePrefix = true; });
   });
   const T = L + 1, sum = (c, k) => ({ formula: 'SUM(' + c + '$2:' + c + L + ')', result: inv.reduce((s, o) => s + k(o), 0) });
